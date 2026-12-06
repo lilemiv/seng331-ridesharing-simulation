@@ -40,6 +40,7 @@ All durations and time limits are in minutes.
 | `pickup_mode` | `"uniform"` | `"uniform"` or `"distance_aware"` |
 | `pickup_speed_units_per_minute` | `1.0` | Positive finite pickup speed |
 | `pickup_base_delay_minutes` | `1.0` | Nonnegative finite overhead |
+| `warmup_minutes` | `0.0` | Finite, nonnegative and below `duration_minutes`; statistics only (section 16) |
 
 `trip_mu` is derived as `log(trip_mean_minutes) - trip_sigma^2 / 2`. The sampler
 uses `exp(Normal(mu, sigma^2))`, whose arithmetic mean is
@@ -52,9 +53,10 @@ The original four local RNGs use `abs(random_seed) + offset`, where offsets
 to their absolute value, matching Python's integer seeding behavior. These
 streams stay distinct. Service samples never consume arrival/patience randomness.
 Additional offsets 4/5/6/7 are initial driver locations, customer pickups,
-destinations and random dispatch. All eight seeds must be disjoint across future
-independent replications. Uniform pickup is sampled at assignment; distance-aware
-pickup uses assignment distance without consuming the uniform pickup RNG.
+destinations and random dispatch. `replications.py` keeps all eight seeds
+disjoint across independent replications (section 16). Uniform pickup is sampled
+at assignment; distance-aware pickup uses assignment distance without consuming
+the uniform pickup RNG.
 Trip duration is sampled when the trip starts.
 Different parameters can change who receives service even when arrivals and
 patience samples remain identical.
@@ -221,7 +223,8 @@ empty runs and services unfinished at the horizon.
 Use the following definitions consistently. Person 2's Week 2 implementation is
 in `metrics.py`; section 13 documents its API and verification. Integrate through
 those functions after a successful `run()`; `main.py` formats their results.
-Replications, comparisons, and uncertainty analysis remain future work.
+Replications and warm-up are implemented (section 16); comparisons and
+uncertainty analysis remain future work.
 
 | Quantity | Definition and population |
 | --- | --- |
@@ -252,8 +255,9 @@ Throughput uses completed trips over observation time. For customer outcomes,
 distinguish completion fraction, assignment fraction, abandonment fraction, and
 the still-waiting/in-service fractions at the finite horizon; assignment and
 completion are different outcomes. Choose an explicit denominator for each.
-Do not infer steady-state results from one short debugging run. Seeds, warm-up,
-replications, uncertainty analysis, and experiment designs belong to your work.
+Do not infer steady-state results from one short debugging run. Seed bundles,
+warm-up, replications and the experiment design are in section 16; uncertainty
+analysis (intervals, beta) belongs to your work.
 
 ## 7. Instructions for the animation and notebook developer
 
@@ -397,12 +401,13 @@ enforced, so do not pass arbitrary nonnumeric objects.
 
 ## 10. Remaining group deliverables
 
-Person 2 retains the two Week 3 statistics tasks, and Person 3 retains the two
-notebook/visualization tasks. Their scope, proposed interfaces, dependencies and
-subsequent-stage ownership are in section 15 and the
-[requirements checklist](PROJECT_REQUIREMENTS.md). Initial plots, notebook and
-viewer are preserved. Replicated experiments, factor analysis, statistical
-notebook integration, final report and presentation remain planned work.
+Person 2's replication task is implemented (section 16); Person 2 retains the
+inference task, and Person 3 retains the two notebook/visualization tasks. Their
+scope, proposed interfaces, dependencies and subsequent-stage ownership are in
+section 15 and the [requirements checklist](PROJECT_REQUIREMENTS.md). Initial plots, notebook and
+viewer are preserved. The experiment runner exists (section 16); statistical
+comparisons, factor analysis, statistical notebook integration, final report
+and presentation remain planned work.
 
 ## 11. Week 2 integration compatibility review
 
@@ -437,11 +442,12 @@ assigned-customer queue delay, statistics module, and schematic viewer.
 
 Run `.\.venv\Scripts\python.exe -B -m unittest discover -v` (or
 `.venv/bin/python -B -m unittest discover -v` on macOS/Linux). Full discovery
-passes 217 tests: 70 core, 6 preset, 6 CSV, 9 bounded stress, 3 CLI regression,
-5 visualization, 35 metrics, 48 dispatch and 35 distance-aware pickup tests,
-with zero failures, errors or skips. The one-day simulation is simulated time,
-not a real-time wait. Requirements contain SimPy and Matplotlib; see section 7
-for Tkinter requirements. Check dependency consistency with `python -m pip check`.
+passes 249 tests: 70 core, 6 preset, 6 CSV, 9 bounded stress, 3 CLI regression,
+5 visualization, 35 metrics, 48 dispatch, 35 distance-aware pickup, 15 replication,
+9 warm-up and 8 experiment tests, with zero failures, errors or skips. The
+one-day simulation is simulated time, not a real-time wait. Requirements contain
+SimPy and Matplotlib; see section 7 for Tkinter requirements. Check dependency
+consistency with `python -m pip check`.
 
 `.github/workflows/python-tests.yml` runs the same discovery command on Python
 3.14 and Ubuntu after installing `requirements.txt`. Triggers are PRs targeting
@@ -601,9 +607,9 @@ same-time ordering, initial/final intervals, zero arrivals/windows, empty histor
 correct populations, precision, utilization bounds, censoring at exact horizons,
 non-mutation, reproducibility, legacy Week 1 imports/values, and CLI formatting.
 All 99 baseline tests remain unchanged: 70 core, 21 infrastructure, 3 Week 1 CLI,
-and 5 existing visualization tests. With the 35 metrics, 48 dispatch and 35
-optional pickup tests, current full discovery passes 217 tests, zero failures,
-errors or skips. Run `python -m unittest discover -v` in the project environment.
+and 5 existing visualization tests. With the 35 metrics, 48 dispatch, 35
+optional pickup, 15 replication, 9 warm-up and 8 experiment tests, current full
+discovery passes 249 tests, zero failures, errors or skips. Run `python -m unittest discover -v` in the project environment.
 
 Default `main.py` output is documented in README:
 86 arrivals = 58 completed + 20 active + 0 waiting + 8 abandoned;
@@ -611,8 +617,9 @@ queue delay 0.28 (n=78), completed system time 15.01 (n=58), Q average 0.462,
 N average 17.792, utilization 86.65%, abandonment 9.30%.
 
 These are descriptive finite-run metrics, with no steady-state or uncertainty
-claim. Week 3 warm-up/replications/confidence intervals/beta analysis/experiments
-remain pending in current main. Initial Q(t)/B(t) plots and the Version 1 notebook
+claim. Every metric takes an optional `start_time` warm-up argument (section 16);
+the default 0.0 reproduces these values exactly. Confidence intervals and beta
+analysis remain pending. Initial Q(t)/B(t) plots and the Version 1 notebook
 are present from PR #8; further notebook/visualization work is in section 15.
 
 ## 14. Optional distance-aware pickup
@@ -667,22 +674,10 @@ available. Preserve these prior contributions.
 
 ### 4. Person 2 Week 3 pending tasks
 
-- [ ] Task 1: independent replications, disjoint reproducible seed bundles,
-  structured replication metrics and tests.
+- [x] Task 1: independent replications, disjoint reproducible seed bundles,
+  structured replication metrics and tests (`replications.py`, section 16).
 - [ ] Task 2: 95% Student's t intervals, sample variance/standard error,
   beta-based replication count estimation and numerical tests.
-
-**Proposed interfaces, documentation only:** the future replication runner takes
-an immutable config or preset overrides, master seed, replication count and
-starting replication ID. Return one structured record per independent run with
-ID, full config, base/eight stream seeds, horizon, customer observation counts
-and unrounded metric outcomes. Use existing engine/metric APIs. Do not pool
-customers across runs or treat `SampleMean.count == 0` as an observed zero.
-
-A possible bundle allocation is nonnegative base `abs(master_seed) + 8 * id`
-and offsets 0..7. Person 2 must specify ID uniqueness across continued batches,
-test nonoverlap/reproducibility, and avoid positive/negative seed aliasing.
-This proposed contract is not an implemented replication API.
 
 Inference depends on those independent replication outcomes. Proposed inputs:
 a metric series and confidence/precision settings. Proposed outputs: valid sample
@@ -693,7 +688,7 @@ required total/additional replications and any limit/unreachable case.
 Agree the instructor's beta definition before implementation; no convention is
 silently selected here.
 
-No replication/inference modules or placeholders are present. Select and declare
+No inference module or placeholder is present. Select and declare
 any Student's t numerical dependency in Person 2's PR; current engine/metrics
 require no statistical package. Task 2 follows Task 1's reviewed result contract.
 
@@ -717,8 +712,10 @@ statistics modules, add placeholders or automatically restore PR #11 enhancement
 
 ### 6. Following development stage
 
-- [ ] Fleet/demand experiments and random-versus-nearest comparisons:
-  Person 1 owns orchestration/integration; Person 2 owns statistical analysis.
+- [x] Fleet/demand/policy experiment orchestration: Person 1 (`experiments.py`,
+  section 16).
+- [ ] Statistical comparison of experiment results, including random versus
+  nearest: Person 2.
 - [ ] Factor analysis: Person 2, with Person 1's configuration support.
 - [ ] Statistical notebook integration: Person 3, after Person 2's results.
 - [ ] Final report: Person 1 coordinates; Person 2 supplies methods/analysis;
@@ -734,5 +731,85 @@ statistics modules, add placeholders or automatically restore PR #11 enhancement
   checking instructor format/rubric and submission contents.
 
 Create fresh branches from up-to-date main; scope each teammate PR to assigned
-tasks. This documentation PR implements no pending work and must not be merged
-automatically.
+tasks.
+
+## 16. Week 4 replications, warm-up and experiments
+
+### Replications
+
+`replications.run_replications(config, n_replications, master_seed=12345,
+start_id=0)` returns one frozen `ReplicationResult` per run, IDs
+`start_id .. start_id + n - 1`. Each run uses a fresh
+`replace(config, random_seed=base_seed)` and a fresh engine; the input
+`random_seed` is ignored.
+
+| Rule | Contract |
+| --- | --- |
+| Base seed | `master_seed + 8 * replication_id` |
+| Stream seeds | `base_seed + 0..7`, in the engine order of section 2 (`STREAM_NAMES`) |
+| Disjointness | Different IDs under one master seed never share a stream seed |
+| Continuation | Same master seed, `start_id` = next unused ID |
+| Rejected | Negative or bool master seed/start ID; `n_replications` not a positive int |
+
+Different master seeds alone do not guarantee disjoint bundles (for example 0 and
+8 overlap); use one master seed per study and extend it with `start_id`.
+
+Result fields: `replication_id`, `base_seed`, `stream_seeds`, `config` (dict of
+the actual run config), `horizon`, `warmup`, whole-run counts `arrivals`,
+`completed`, `abandoned`, `in_service_at_end`, `waiting_at_end`, and window
+metrics `avg_queue_delay`/`avg_queue_delay_count`,
+`avg_time_in_system`/`avg_time_in_system_count`, `time_avg_queue_length`,
+`time_avg_number_in_system`, `driver_utilization`,
+`abandonment_rate`/`abandonment_rate_count`. Values are not rounded. A customer
+metric with an empty population is `None` with count 0. With a warm-up the
+counts above describe the whole run, while each `*_count` is the population of
+the windowed metric.
+
+`export_replications_csv(results, path)` and `export_replications_json(results,
+path)` write UTF-8 in input order with the standard library. CSV columns are
+`replications.CSV_COLUMNS` (`stream_seed_<name>` and `config_<field>` are
+flattened; `None` is an empty cell). JSON is a list of `asdict()` objects.
+Person 2's inference should consume these per-replication values, one value per
+replication, rather than pooling customers across runs.
+
+### Warm-up
+
+`SimulationConfig.warmup_minutes` defaults to 0.0 and must be finite, nonnegative
+and shorter than the duration. The engine ignores it. Every metric function in
+`metrics.py` has an optional `start_time` argument: time averages integrate the
+same right-continuous trace over `[start_time, T]` and divide by `T - start_time`;
+customer metrics keep requests with `arrival_time >= start_time`. A start equal
+to T returns 0.0; a start after T, negative or nonfinite raises `ValueError`.
+With the default 0.0 all previous results are bit-for-bit identical. Replications
+pass `config.warmup_minutes` as `start_time`. Example: Q = 3 on [2, 5) and 1 on
+[5, 10] gives a [4, 10] average of (3*1 + 1*5) / 6 = 4/3.
+
+`scenarios.get_experiment_config(**overrides)` returns the recommended
+480-minute horizon with a 60-minute warm-up. Existing presets are unchanged.
+The 60-minute choice is a practical default, not a formally estimated
+warm-up length; Person 2 may revisit it with Welch-style plots.
+
+### Experiments
+
+`experiments.py` runs the full factorial fleet 20/30 x policy nearest/random x
+demand scale 0.8/1.2 design; demand scales the arrival rate, so
+`mean_interarrival_minutes = 0.75 / scale`. `run_experiment(n_replications,
+master_seed=12345, base_config=None, start_id=0)` returns one `ScenarioResult`
+per design point. All scenarios use the same master seed and IDs (common random
+numbers): replications are independent within a scenario but deliberately
+correlated across scenarios, so differences should be paired by replication ID.
+
+The default base is `get_experiment_config(pickup_mode="distance_aware")`. Under
+uniform pickup, driver identity never changes timing, so nearest and random give
+identical metrics for matched seeds. In distance-aware mode the policy changes
+which driver serves a customer, so trip draws are matched less exactly between
+policies than arrivals and patience.
+
+`python experiments.py --replications 10 --seed 12345` writes
+`results/experiment_replications.csv` (scenario columns followed by
+`replications.CSV_COLUMNS`) and `results/experiment_summary.csv` (per scenario:
+interarrival mean, replication count and `<metric>_mean`, `<metric>_std`
+(sample, n-1), `<metric>_n`). It prints the same summary. Options:
+`--start-id`, `--duration`, `--warmup`, `--pickup-mode`, `--output-dir`.
+Confidence intervals, beta planning and factor effects are intentionally left
+to Person 2's `inference.py`. The README lists the seed-12345 summary.
