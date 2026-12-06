@@ -116,7 +116,7 @@ flowchart TD
     queue["Waiting Queue - FIFO<br/>Patience: Exponential, mean 5 min"]
     abandon([Customer Abandonment])
     assign([Driver Assignment])
-    pickup["Pickup<br/>Uniform 2-8 min; driver busy"]
+    pickup["Pickup<br/>Uniform 2–8 min (default) or base delay + distance/speed (distance_aware);<br/>driver busy"]
     pickupDone([Pickup Completion])
     trip["Trip execution<br/>Lognormal, arithmetic mean 10 min; driver busy"]
     tripDone([Trip Completion])
