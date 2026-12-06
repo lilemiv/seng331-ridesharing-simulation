@@ -21,6 +21,7 @@ class SimulationConfig:
     pickup_mode: str = "uniform"
     pickup_speed_units_per_minute: float = 1.0
     pickup_base_delay_minutes: float = 1.0
+    warmup_minutes: float = 0.0  # Statistics ignore [0, warmup); the engine does not.
 
     @property
     def trip_mu(self) -> float:
@@ -84,3 +85,13 @@ class SimulationConfig:
             raise ValueError("Trip log-scale sigma must be finite and nonnegative.")
         if not isfinite(self.trip_mu):
             raise ValueError("Trip parameters must produce a finite log-scale mu.")
+        warmup = self.warmup_minutes
+        if (
+            isinstance(warmup, bool)
+            or not isinstance(warmup, (int, float))
+            or not isfinite(warmup)
+            or not 0 <= warmup < self.duration_minutes
+        ):
+            raise ValueError(
+                "Warm-up must be finite, nonnegative, and shorter than the duration."
+            )
