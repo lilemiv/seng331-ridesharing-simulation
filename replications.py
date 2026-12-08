@@ -100,12 +100,13 @@ def _run_one(config: SimulationConfig, master_seed: int, replication_id: int) ->
     sim.run()
 
     horizon = sim.env.now
-    warmup = 0.0
+    warmup = float(run_config.warmup_minutes)
     requests = sim.requests
     history = sim.event_history
     statuses = Counter(request.status for request in requests)
-    queue_delay = average_queue_delay(requests)
-    system_time = average_time_in_system(requests)
+    observed = [request for request in requests if request.arrival_time >= warmup]
+    queue_delay = average_queue_delay(requests, warmup)
+    system_time = average_time_in_system(requests, warmup)
     return ReplicationResult(
         replication_id=replication_id,
         base_seed=base_seed,
@@ -122,11 +123,13 @@ def _run_one(config: SimulationConfig, master_seed: int, replication_id: int) ->
         avg_queue_delay_count=queue_delay.count,
         avg_time_in_system=system_time.mean if system_time.count else None,
         avg_time_in_system_count=system_time.count,
-        time_avg_queue_length=time_average_queue_length(history, horizon),
-        time_avg_number_in_system=time_average_number_in_system(history, horizon),
-        driver_utilization=driver_utilization(history, horizon, run_config.fleet_size),
-        abandonment_rate=abandonment_rate(requests) if requests else None,
-        abandonment_rate_count=len(requests),
+        time_avg_queue_length=time_average_queue_length(history, horizon, warmup),
+        time_avg_number_in_system=time_average_number_in_system(history, horizon, warmup),
+        driver_utilization=driver_utilization(
+            history, horizon, run_config.fleet_size, warmup
+        ),
+        abandonment_rate=abandonment_rate(observed) if observed else None,
+        abandonment_rate_count=len(observed),
     )
 
 
@@ -139,8 +142,9 @@ def run_replications(
     """Run IDs ``start_id .. start_id + n_replications - 1``, one fresh engine each.
 
     Every replication uses ``dataclasses.replace(config, random_seed=base_seed)``;
-    the supplied ``config.random_seed`` is ignored. Equal arguments reproduce
-    identical results. Failed runs propagate their exception.
+    the supplied ``config.random_seed`` is ignored and ``config.warmup_minutes``
+    sets the metric window. Equal arguments reproduce identical results.
+    Failed runs propagate their exception.
     """
     if not isinstance(config, SimulationConfig):
         raise TypeError("config must be a SimulationConfig.")

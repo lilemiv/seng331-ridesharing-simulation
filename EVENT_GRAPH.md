@@ -33,7 +33,7 @@ flowchart TD
     policy -->|"Nearest"| nearest
     random --> assign
     nearest --> assign
-    assign -->|"Uniform pickup duration: 2-8 min"| pickup
+    assign -->|"Uniform 2–8 min (default) or base delay + distance/speed (distance_aware)"| pickup
     pickup -->|"Lognormal trip duration: mean 10 min"| trip
     trip --> release
     release -.->|"Next FIFO request may receive capacity"| outcome
@@ -63,7 +63,7 @@ flowchart TD
 
 - Customer interarrival times follow an exponential distribution with a default mean of 0.75 minutes.
 - Customer patience follows an exponential distribution with a default mean of 5 minutes.
-- Pickup duration follows a uniform distribution between 2 and 8 minutes.
+- Pickup duration follows a uniform distribution between 2 and 8 minutes by default. With `pickup_mode="distance_aware"` it is the base delay plus assignment distance divided by pickup speed.
 - Trip duration follows a lognormal distribution with an arithmetic mean of 10 minutes.
 - A driver remains busy throughout pickup and trip.
 - After trip completion, the driver becomes available at the customer's destination.
