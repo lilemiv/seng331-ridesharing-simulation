@@ -5,7 +5,9 @@ the core discrete-event simulation engine, performance statistics, and a schemat
 Tkinter 2D event-history viewer. All simulation times are minutes. Weeks 1-2 and
 Person 1's Week 3 dispatch are complete, including CI, reusable configurations,
 optional raw event export, bounded reliability tests, finite-run performance
-metrics and the initial visualization prototype.
+metrics and the initial visualization prototype. Week 4 adds independent
+replications (`replications.py`), an optional warm-up window and a 2x2x2
+fleet/policy/demand experiment runner (`experiments.py`).
 
 Requests arrive through a Poisson process. A SimPy Resource gates FIFO capacity,
 subject to exponential patience before assignment. Named drivers are selected
@@ -17,7 +19,7 @@ Main was synchronized to `f46ece5bd797a540a2ce1be4cace1ddb1244b85a` after merged
 reverted merged [PR #11](https://github.com/lilemiv/seng331-ridesharing-simulation/pull/11)
 for team workflow reasons. The combined work remains recoverable at `c5bc097`
 and its original branch. PR #7 dispatch, PR #10 optional pickup and the earlier
-initial viewer, plots and notebook are preserved. This PR updates documentation only.
+initial viewer, plots and notebook are preserved.
 
 An optional `pickup_mode="distance_aware"` uses pickup overhead plus assignment
 distance / speed. The default remains `"uniform"`; see
@@ -35,7 +37,7 @@ flowchart TD
     queue["Waiting Queue - FIFO<br/>Patience: Exponential, mean 5 min"]
     abandon([Customer Abandonment])
     assign([Driver Assignment])
-    pickup["Pickup<br/>Uniform 2-8 min; driver busy"]
+    pickup["Pickup<br/>Uniform 2–8 min (default) or base delay + distance/speed (distance_aware);<br/>driver busy"]
     pickupDone([Pickup Completion])
     trip["Trip execution<br/>Lognormal, arithmetic mean 10 min; driver busy"]
     tripDone([Trip Completion])
@@ -126,7 +128,10 @@ Python random state is unchanged. Full parameter and result definitions are in
 Reusable configurations are available through `scenarios.get_scenario(name,
 **overrides)`. They return fresh, validated `SimulationConfig` objects without
 running simulations. Explicit overrides take precedence; all other settings
-(including seed 42 and the 60-minute horizon) retain the existing defaults.
+(including seed 42, the 60-minute horizon and zero warm-up) retain the existing
+defaults. `get_experiment_config(**overrides)` separately returns the recommended
+experiment setting: `duration_minutes=480` and `warmup_minutes=60`
+(`EXPERIMENT_DURATION_MINUTES`, `EXPERIMENT_WARMUP_MINUTES`).
 
 | Preset | Difference from baseline |
 | --- | --- |
@@ -278,19 +283,109 @@ Driver Utilization: 86.65%
 Abandonment Rate: 9.30%
 ```
 
-These are descriptive results for a finite 60-minute run. Week 3 replications,
-warm-up selection, confidence intervals, beta analysis, and statistical
-experiments remain future work. No steady-state or uncertainty claim is made.
+These are descriptive results for a finite 60-minute run. No steady-state or
+uncertainty claim is made. Confidence intervals and beta analysis remain future
+work (Person 2, `inference.py`).
+
+Every metric function also accepts an optional `start_time` (default `0.0`) for a
+warm-up window. Time averages integrate over `[start_time, T]` and divide by
+`T - start_time`; customer means and the abandonment rate count only customers
+with `arrival_time >= start_time`. With the default, all results above are
+unchanged bit for bit.
+
+## Warm-up
+
+`SimulationConfig.warmup_minutes` (default `0.0`) must be finite, nonnegative and
+shorter than `duration_minutes`. The engine still simulates from time zero and
+records everything; only statistics computed by `replications.py` (and any call
+passing `start_time`) discard the warm-up period. `main.py` keeps the full-run
+output. The experiments use a 480-minute horizon with a 60-minute warm-up.
+
+## Independent replications (`replications.py`)
+
+```python
+from replications import run_replications, export_replications_csv
+from scenarios import get_experiment_config
+
+results = run_replications(get_experiment_config(), 10, master_seed=12345, start_id=0)
+export_replications_csv(results, "replications.csv")
+```
+
+Each replication builds a fresh `dataclasses.replace(config, random_seed=base_seed)`
+and a fresh `RideSharingSimulation`. Replication `i` uses
+`base_seed = master_seed + 8 * i`; since the engine seeds its eight streams from
+`base_seed + 0..7`, bundles of different replication IDs never overlap. Master
+seeds must be nonnegative integers (negative seeds would alias through `abs()`),
+and booleans are rejected. To extend a batch, rerun with the same master seed and
+`start_id` set to the next unused ID. Equal arguments reproduce identical results.
+
+`ReplicationResult` is a frozen dataclass with `replication_id`, `base_seed`,
+`stream_seeds` (8-tuple), the actual `config` as a dict, `horizon`, `warmup`,
+whole-run counts (`arrivals`, `completed`, `abandoned`, `in_service_at_end`,
+`waiting_at_end`) and unrounded metrics over the observation window:
+`avg_queue_delay`, `avg_time_in_system`, `time_avg_queue_length`,
+`time_avg_number_in_system`, `driver_utilization` and `abandonment_rate`. The
+customer metrics carry `*_count` fields for their populations; an empty
+population gives `None`, never a fake zero. `export_replications_csv` and
+`export_replications_json` write UTF-8 in input order (CSV flattens stream seeds
+and config into `stream_seed_*` and `config_*` columns; `None` is an empty cell).
+
+## Experiments (`experiments.py`)
+
+```powershell
+python experiments.py --replications 10 --seed 12345
+```
+
+The full factorial design has 2x2x2 = 8 scenarios: fleet size 20/30, dispatch
+policy nearest/random and demand scale 0.8/1.2. Scaling multiplies the arrival
+rate, so `mean_interarrival_minutes = 0.75 / scale` (0.9375 and 0.625). Each
+scenario calls `run_replications` with the same master seed and replication IDs
+(common random numbers), so scenarios are positively correlated and should be
+compared pairwise by replication ID. The base is `get_experiment_config()` with
+`pickup_mode="distance_aware"`: with uniform pickup the driver choice never
+affects timing, so both policies would give identical results. Use
+`--pickup-mode uniform`, `--duration`, `--warmup`, `--start-id` or
+`--output-dir` to change the setting.
+
+Outputs (the `results/` directory is created if needed):
+
+- `results/experiment_replications.csv`: every replication row with `scenario`,
+  `fleet_size`, `dispatch_policy` and `demand_scale` columns in front.
+- `results/experiment_summary.csv`: one row per scenario with the mean, sample
+  standard deviation and `n` of each metric. No intervals or beta values.
+
+`python experiments.py --replications 10 --seed 12345` (480 min, 60 min warm-up,
+distance-aware pickup) printed, as mean (sample std) over 10 replications:
+
+```text
+scenario                     n     queue delay     time in sys            Lq               L          util %      abandon %
+fleet20_nearest_demand0.8   10     0.12 (0.10)    14.23 (0.66)   0.15 (0.12)    15.28 (0.84)    75.62 (3.66)    2.60 (1.73)
+fleet20_nearest_demand1.2   10     1.18 (0.22)    16.98 (0.52)   1.91 (0.31)    21.32 (0.40)    97.07 (0.79)   23.43 (2.36)
+fleet20_random_demand0.8    10     0.23 (0.08)    16.39 (0.51)   0.30 (0.11)    17.05 (0.54)    83.76 (2.20)    5.71 (2.12)
+fleet20_random_demand1.2    10     1.26 (0.21)    17.42 (0.40)   2.02 (0.30)    21.42 (0.39)    96.98 (0.81)   25.11 (1.99)
+fleet30_nearest_demand0.8   10     0.00 (0.00)    12.66 (0.35)   0.00 (0.00)    13.93 (0.67)    46.43 (2.24)    0.00 (0.00)
+fleet30_nearest_demand1.2   10     0.03 (0.05)    13.41 (0.53)   0.05 (0.09)    21.40 (1.01)    71.15 (3.16)    0.75 (1.19)
+fleet30_random_demand0.8    10     0.00 (0.00)    16.23 (0.38)   0.00 (0.00)    17.86 (0.77)    59.51 (2.57)    0.04 (0.14)
+fleet30_random_demand1.2    10     0.13 (0.07)    16.24 (0.29)   0.24 (0.13)    25.31 (0.68)    83.57 (2.01)    3.11 (1.36)
+```
+
+These are point summaries only; statistical comparison is Person 2's task.
 
 ## Files and verification
 
 - `config.py`: validated parameters and the arithmetic-mean lognormal conversion.
-- `scenarios.py`: five reusable presets and explicit validated overrides.
+- `scenarios.py`: five reusable presets, explicit validated overrides and the
+  480/60-minute experiment configuration.
 - `simulation.py`: arrival/customer processes, resources, records, immutable event
   snapshots, and automatic end-of-run invariant checks.
 - `event_export.py`: opt-in serialization of raw event history, with no metrics.
 - `metrics.py`: modular, unrounded customer means/counts, time averages, and rates.
 - `main.py`: the command-line run and formatted statistics from `metrics.py`.
+- `replications.py`, `test_replications.py`: seeded independent replications,
+  CSV/JSON export and 15 tests.
+- `test_warmup.py`: 9 warm-up configuration, windowed-metric and replication tests.
+- `experiments.py`, `test_experiments.py`: 2x2x2 experiment runner, CSV outputs
+  and 8 tests.
 - `city_visualization.py`: Tkinter `CityViewer`, event normalization, CSV loading,
   and validated replay state; schematic display only.
 - `test_simulation.py`: 70 core simulation tests.
@@ -306,7 +401,7 @@ experiments remain future work. No steady-state or uncertainty claim is made.
 - `test_distance_aware_pickup.py`: 35 optional pickup/configuration/integration tests.
 - `simulation_plots.py`, `ridesharing_analysis.ipynb`: initial Q(t)/B(t) plots
   and Version 1 notebook; use a Jupyter-capable environment for the notebook.
-  Actual unittest discovery passes **217 tests, 0 failures/errors/skips**.
+  Actual unittest discovery passes **249 tests, 0 failures/errors/skips**.
 - `.github/workflows/python-tests.yml`: CI on PRs and main pushes.
 - [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md): scope and completion checklist.
 - [TEAM_HANDOFF.md](TEAM_HANDOFF.md): integration contract, measurement definitions,
@@ -351,15 +446,21 @@ policy selection and usage. Configure both choices explicitly when needed:
 config = SimulationConfig(dispatch_policy="nearest", pickup_mode="distance_aware")
 ```
 
-## Person 2 Week 3 pending tasks
+## Person 2 Week 3 tasks
 
-- [ ] Task 1: multiple independent replications, disjoint reproducible seed bundles,
-  replication-level metrics, structured results and automated tests.
+- [x] Task 1: multiple independent replications, disjoint reproducible seed bundles,
+  replication-level metrics, structured results and automated tests (`replications.py`).
 - [ ] Task 2: 95% Student's t intervals, sample variance/standard error,
   beta-based replication counts and numerical tests; depends on Task 1.
 
-No replication/inference module is present on main. Proposed interfaces and
-dependencies are documented in [TEAM_HANDOFF.md](TEAM_HANDOFF.md#15-week-3-team-task-separation).
+No inference module is present yet. Its proposed interface is documented in
+[TEAM_HANDOFF.md](TEAM_HANDOFF.md#15-week-3-team-task-separation).
+
+## Person 1 Week 4 completed tasks
+
+- [x] Warm-up window in configuration, metrics and replications.
+- [x] 2x2x2 fleet/policy/demand experiment runner with replication and summary CSVs.
+- [x] Event Graph pickup edge labelled by pickup mode.
 
 ## Person 3 Week 3 pending tasks
 
@@ -373,8 +474,9 @@ Preserve initial PR #4/#8 work. Do not automatically restore PR #11 enhancements
 
 ## Following development stage
 
-- [ ] Fleet/demand experiments and policy comparisons: Person 1 orchestrates;
-  Person 2 owns statistical methods/analysis; Person 3 presents results.
+- [x] Fleet/demand/policy experiment orchestration (`experiments.py`): Person 1.
+- [ ] Statistical comparison of the experiment results: Person 2 owns methods
+  and analysis; Person 3 presents results.
 - [ ] Factor analysis: Person 2, with Person 1 integrating configurations.
 - [ ] Statistical notebook integration: Person 3, after Person 2's results.
 - [ ] Final report: Person 1 coordinates; all contribute.
@@ -388,6 +490,5 @@ Preserve initial PR #4/#8 work. Do not automatically restore PR #11 enhancements
   **December 16, 2026**, checking the instructor's submission rubric.
 
 [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md) is the detailed checklist.
-This documentation PR implements none of the pending tasks and must not be merged
-automatically. History grows with events; existing stress tests are bounded
+History grows with events; existing stress tests are bounded
 (the longest horizon is 1440 simulated minutes). CSV exports contain raw data.
