@@ -113,10 +113,10 @@ restoration. Proposed interfaces are in [TEAM_HANDOFF.md](TEAM_HANDOFF.md#15-wee
 
 ### Task 2: 2D visualization improvements
 
-- [ ] Review the existing animation; verify Play/Pause, Restart and speed controls.
-- [ ] Extend event-history/CSV replay verification across both dispatch policies
+- [x] Review the existing animation; verify Play/Pause, Restart and speed controls.
+- [x] Extend event-history/CSV replay verification across both dispatch policies
   and pickup modes, including GUI behavior.
-- [ ] Improve visualization quality where useful and add regression tests.
+- [x] Improve visualization quality where useful and add regression tests.
 
 Preserve the initial viewer, transition effects, plots and notebook cells.
 Existing replay tests already pass across policies/modes; they do not complete
