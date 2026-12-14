@@ -109,7 +109,7 @@ restoration. Proposed interfaces are in [TEAM_HANDOFF.md](TEAM_HANDOFF.md#15-wee
 - [x] Extend the existing Version 1 notebook with the latest Event Graph,
   including both pickup modes, assumptions and distribution explanations.
 - [x] Explain metric populations/censoring and add executable simulation examples.
-- [ ] Prepare interfaces for Person 2's future statistical results.
+- [x] Prepare interfaces for Person 2's future statistical results.
 
 ### Task 2: 2D visualization improvements
 
