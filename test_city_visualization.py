@@ -59,7 +59,77 @@ class ReplayTests(unittest.TestCase):
     def test_missing_end_rejected(self):
         with self.assertRaises(ValueError):
             normalize_events(self.rows[:-1])
+    def test_play_pause(self):
+        from unittest.mock import Mock
+        from city_visualization import CityViewer
 
+        viewer = CityViewer.__new__(CityViewer)
+        viewer.root = Mock()
+        viewer.play_button = Mock()
+        viewer.step = Mock()
+        viewer.events = normalize_events(self.rows)
+        viewer.position = 0
+        viewer.playing = False
+        viewer.after_id = None
 
+        viewer.toggle()
+        self.assertTrue(viewer.playing)
+        viewer.step.assert_called_once()
+
+        viewer.after_id = "timer"
+        viewer.toggle()
+        self.assertFalse(viewer.playing)
+        viewer.root.after_cancel.assert_called_once_with("timer")
+        self.assertIsNone(viewer.after_id)
+    def test_restart(self):
+        from unittest.mock import Mock
+        from city_visualization import CityViewer
+
+        viewer = CityViewer.__new__(CityViewer)
+        viewer.root = Mock()
+        viewer.play_button = Mock()
+        viewer.time_var = Mock()
+        viewer.summary_var = Mock()
+        viewer.detail_var = Mock()
+        viewer.draw = Mock()
+        viewer.after_id = "timer"
+        viewer.playing = True
+        viewer.position = 3
+
+        viewer.restart()
+
+        self.assertFalse(viewer.playing)
+        self.assertEqual(viewer.position, 0)
+        self.assertIsNone(viewer.after_id)
+        viewer.draw.assert_called_once()
+
+    def test_speed_control(self):
+        from unittest.mock import Mock
+        from city_visualization import CityViewer
+
+        delays = []
+
+        for speed in (1.0, 10.0):
+            viewer = CityViewer.__new__(CityViewer)
+            viewer.root = Mock()
+            viewer.play_button = Mock()
+            viewer.draw = Mock()
+            viewer.state = Mock()
+            viewer.speed = Mock()
+            viewer.speed.get.return_value = speed
+            viewer.events = [
+                Mock(time=0.0),
+                Mock(time=10.0)
+            ]
+            viewer.position = 0
+            viewer.playing = True
+            viewer.after_id = None
+
+            viewer.step()
+            delays.append(
+                viewer.root.after.call_args.args[0]
+            )
+
+        self.assertGreater(delays[0], delays[1])
 if __name__ == "__main__":
     unittest.main()
