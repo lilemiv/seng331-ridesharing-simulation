@@ -492,3 +492,22 @@ Preserve initial PR #4/#8 work. Do not automatically restore PR #11 enhancements
 [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md) is the detailed checklist.
 History grows with events; existing stress tests are bounded
 (the longest horizon is 1440 simulated minutes). CSV exports contain raw data.
+## Absolute Beta Precision
+
+Following the instructor's clarification, beta is defined as an absolute error tolerance for the confidence interval half-width.
+
+For average queue delay, the selected beta is 0.5 minutes (30 seconds).
+
+Using 15 initial replications and a master seed of 12345:
+
+- Confidence level: 95%
+- Mean: 0.3919 minutes
+- Standard deviation: 0.2886
+- Standard error: 0.0745
+- Confidence interval: [0.2320, 0.5517]
+- Half-width: 0.1598 minutes
+- Target beta: 0.5 minutes
+- Additional replications required: 0
+- Precision target met: Yes
+
+The absolute precision target was satisfied for the tested configuration. All 257 automated tests passed, including the new default absolute beta regression test.

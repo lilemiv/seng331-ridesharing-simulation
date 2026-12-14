@@ -166,6 +166,19 @@ class TestInferenceMath(unittest.TestCase):
                 mode="relative",
             )
 
+    def test_default_beta_is_absolute(self) -> None:
+        summary = compute_confidence_interval(
+            [8, 9, 10, 11, 12]
+        )
 
+        target, required, additional = (
+            required_replications_for_beta(
+                summary, beta=0.5
+            )
+        )
+
+        self.assertAlmostEqual(target, 0.5)
+        self.assertEqual(required, 78)
+        self.assertEqual(additional, 73)
 if __name__ == "__main__":
     unittest.main()

@@ -306,7 +306,7 @@ def queue_delay_confidence_interval(
 def required_replications_for_beta(
     summary: ConfidenceIntervalSummary,
     beta: float,
-    mode: BetaMode = "relative",
+    mode: BetaMode = "absolute",
 ) -> tuple[float, int, int]:
     """Compute target half-width, required total replications, and additional runs needed.
 
@@ -337,8 +337,8 @@ def required_replications_for_beta(
 def sizing_and_update(
     initial_results: Sequence[ReplicationResult],
     metric: str = "avg_queue_delay",
-    beta: float = 0.05,
-    mode: BetaMode = "relative",
+    beta: float = 0.5,
+    mode: BetaMode = "absolute",
     confidence_level: float = 0.95,
     config: SimulationConfig | None = None,
     master_seed: int = 12345,
