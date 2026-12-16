@@ -19,7 +19,9 @@ from config import SimulationConfig
 from metrics import (
     abandonment_rate,
     average_queue_delay,
+    average_rider_waiting_time,
     average_time_in_system,
+    average_waiting_time,
     driver_utilization,
     time_average_number_in_system,
     time_average_queue_length,
@@ -85,11 +87,18 @@ class ReplicationResult:
     driver_utilization: float
     abandonment_rate: float | None
     abandonment_rate_count: int
+    # Project 9 waiting times (metrics.average_waiting_time /
+    # average_rider_waiting_time). Defaults keep older constructors valid.
+    avg_waiting_time: float | None = None
+    avg_waiting_time_count: int = 0
+    avg_rider_waiting_time: float | None = None
+    avg_rider_waiting_time_count: int = 0
 
 
 METRIC_NAMES = (
     "avg_queue_delay", "avg_time_in_system", "time_avg_queue_length",
     "time_avg_number_in_system", "driver_utilization", "abandonment_rate",
+    "avg_waiting_time", "avg_rider_waiting_time",
 )
 
 
@@ -106,6 +115,8 @@ def _run_one(config: SimulationConfig, master_seed: int, replication_id: int) ->
     statuses = Counter(request.status for request in requests)
     observed = [request for request in requests if request.arrival_time >= warmup]
     queue_delay = average_queue_delay(requests, warmup)
+    waiting_time = average_waiting_time(requests, warmup)
+    rider_wait = average_rider_waiting_time(requests, warmup)
     system_time = average_time_in_system(requests, warmup)
     return ReplicationResult(
         replication_id=replication_id,
@@ -130,6 +141,10 @@ def _run_one(config: SimulationConfig, master_seed: int, replication_id: int) ->
         ),
         abandonment_rate=abandonment_rate(observed) if observed else None,
         abandonment_rate_count=len(observed),
+        avg_waiting_time=waiting_time.mean if waiting_time.count else None,
+        avg_waiting_time_count=waiting_time.count,
+        avg_rider_waiting_time=rider_wait.mean if rider_wait.count else None,
+        avg_rider_waiting_time_count=rider_wait.count,
     )
 
 

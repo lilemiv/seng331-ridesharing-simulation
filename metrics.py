@@ -57,6 +57,41 @@ def average_queue_delay(
     )
 
 
+def average_waiting_time(
+    requests: Iterable[RideRequest], start_time: float = 0.0
+) -> SampleMean:
+    """Mean delay in the waiting queue: arrival to assignment *or* abandonment.
+
+    Every customer who has left the queue counts, so abandoned customers
+    contribute their full patience. This is the queue delay that satisfies
+    Little's law with ``time_average_queue_length``. Customers still waiting at
+    the horizon are censored and excluded.
+    """
+    return _sample_mean(
+        (r.abandonment_time if r.status == "abandoned" else r.driver_assignment_time)
+        - r.arrival_time
+        for r in _observed(requests, start_time)
+        if r.status == "abandoned" or r.driver_assignment_time is not None
+    )
+
+
+def average_rider_waiting_time(
+    requests: Iterable[RideRequest], start_time: float = 0.0
+) -> SampleMean:
+    """Project 9 rider waiting time: arrival to pickup *or* abandonment.
+
+    Includes the driver's pickup travel for served customers and the time to
+    cancel for abandoned ones. Customers still waiting, or assigned but not yet
+    picked up at the horizon, are censored and excluded.
+    """
+    return _sample_mean(
+        (r.abandonment_time if r.status == "abandoned" else r.pickup_completion_time)
+        - r.arrival_time
+        for r in _observed(requests, start_time)
+        if r.status == "abandoned" or r.pickup_completion_time is not None
+    )
+
+
 def average_time_in_system(
     requests: Iterable[RideRequest], start_time: float = 0.0
 ) -> SampleMean:
