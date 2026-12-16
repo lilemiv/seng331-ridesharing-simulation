@@ -10,12 +10,16 @@ import unittest
 
 from config import SimulationConfig
 from experiments import (
+    CI_COLUMNS,
+    EFFECT_COLUMNS,
+    PLAN_COLUMNS,
     REPLICATION_CSV_COLUMNS,
     SUMMARY_COLUMNS,
     experiment_base_config,
     full_factorial_design,
     main,
     run_experiment,
+    run_planned_experiment,
     summarize,
 )
 from replications import CSV_COLUMNS, METRIC_NAMES
@@ -90,7 +94,7 @@ class CommandLineTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             with redirect_stdout(StringIO()) as output:
                 main(["--replications", "2", "--seed", "5", "--duration", "30",
-                      "--warmup", "5", "--output-dir", directory])
+                      "--warmup", "5", "--output-dir", directory, "--skip-beta"])
             root = Path(directory)
             with (root / "experiment_replications.csv").open(newline="", encoding="utf-8") as f:
                 reader = csv.DictReader(f)
@@ -111,6 +115,83 @@ class CommandLineTests(unittest.TestCase):
         for metric in METRIC_NAMES:
             self.assertIn(f"{metric}_std", SUMMARY_COLUMNS)
         self.assertIn("fleet20_nearest_demand0.8", output.getvalue())
+
+    def test_default_run_writes_plan_intervals_and_effects(self):
+        with TemporaryDirectory() as directory:
+            with redirect_stdout(StringIO()) as output:
+                results = main(["--replications", "3", "--seed", "5", "--duration", "60",
+                                "--warmup", "10", "--beta", "0.5",
+                                "--output-dir", directory])
+            root = Path(directory)
+
+            def read(name):
+                with (root / name).open(newline="", encoding="utf-8") as f:
+                    reader = csv.DictReader(f)
+                    return tuple(reader.fieldnames), list(reader)
+
+            ci_columns, intervals = read("experiment_confidence_intervals.csv")
+            plan_columns, plan = read("replication_plan.csv")
+            effect_columns, effects = read("factor_effects.csv")
+        self.assertEqual((ci_columns, plan_columns, effect_columns),
+                         (CI_COLUMNS, PLAN_COLUMNS, EFFECT_COLUMNS))
+        self.assertEqual({row["stage"] for row in intervals}, {"pilot", "final"})
+        self.assertEqual(len(intervals), 2 * 8 * len(METRIC_NAMES))
+        self.assertEqual(len(plan), 8)
+        self.assertTrue(all(row["meets_beta"] == "True" for row in plan))
+        self.assertTrue(all(int(row["final_n"]) == len(results[0].replications)
+                            for row in plan))
+        self.assertEqual(len(effects), 7 * len(METRIC_NAMES))
+        self.assertIn("Replication plan", output.getvalue())
+
+
+class PlannedExperimentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.planned = run_planned_experiment(3, beta=0.3, master_seed=11, base_config=SMALL)
+
+    def test_every_scenario_meets_beta_and_design_stays_balanced(self):
+        planned = self.planned
+        self.assertTrue(all(plan.meets_beta for plan in planned.plans))
+        self.assertEqual({len(result.replications) for result in planned.final},
+                         {planned.final_replications})
+        self.assertGreaterEqual(planned.final_replications, 3)
+        for plan in planned.plans:
+            self.assertEqual(plan.pilot_interval.n_valid, 3)
+            self.assertGreaterEqual(plan.required_from_pilot, 3)
+            self.assertEqual(plan.final_interval.n_valid, planned.final_replications)
+
+    def test_pilot_is_prefix_of_final_with_common_random_numbers(self):
+        for pilot, final in zip(self.planned.pilot, self.planned.final):
+            self.assertEqual(final.replications[:3], pilot.replications)
+            self.assertEqual([rep.replication_id for rep in final.replications],
+                             list(range(len(final.replications))))
+        bundles = {tuple(rep.stream_seeds for rep in result.replications)
+                   for result in self.planned.final}
+        self.assertEqual(len(bundles), 1)
+
+    def test_extension_matches_a_direct_run(self):
+        n = self.planned.final_replications
+        self.assertEqual(tuple(run_experiment(n, master_seed=11, base_config=SMALL)),
+                         self.planned.final)
+
+    def test_tight_beta_needs_more_replications(self):
+        tight = run_planned_experiment(3, beta=0.15, master_seed=11, base_config=SMALL,
+                                       max_replications=500)
+        self.assertGreater(tight.final_replications, 3)
+        self.assertGreater(tight.rounds, 0)
+        self.assertTrue(all(plan.meets_beta for plan in tight.plans))
+
+    def test_replication_cap_is_reported_not_exceeded(self):
+        capped = run_planned_experiment(3, beta=0.05, master_seed=11, base_config=SMALL,
+                                        max_replications=40)
+        self.assertEqual(capped.final_replications, 40)
+        self.assertFalse(all(plan.meets_beta for plan in capped.plans))
+
+    def test_invalid_inputs(self):
+        for kwargs in ({"pilot_replications": 1}, {"pilot_replications": 3, "beta": 0},
+                       {"pilot_replications": 3, "metric": "nope"}):
+            with self.assertRaises(ValueError):
+                run_planned_experiment(base_config=SMALL, **kwargs)
 
 
 if __name__ == "__main__":
