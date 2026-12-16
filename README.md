@@ -225,6 +225,8 @@ All customer times and integration timestamps are minutes.
 | Function | Definition and denominator |
 | --- | --- |
 | `average_queue_delay(requests)` | Mean assignment minus arrival over assigned customers, including unfinished pickup/trip; excludes abandoned and still waiting |
+| `average_waiting_time(requests)` | **Average delay in queue**: arrival to assignment *or abandonment*, over every customer who left the queue (abandoners included); still-waiting customers are censored. Satisfies Little's law with `time_average_queue_length` |
+| `average_rider_waiting_time(requests)` | **Project 9 rider waiting time**: arrival to pickup completion *or abandonment*; customers still waiting or still in pickup are censored |
 | `average_time_in_system(requests)` | Mean completion minus arrival over completed trips only; excludes abandoned and all unfinished outcomes |
 | `time_average_queue_length(history, T)` | Integral of post-event `waiting` Q(t), divided by T |
 | `time_average_number_in_system(history, T)` | Integral of `in_system` N(t), divided by T; N includes waiting, pickup, and trip |
@@ -284,8 +286,8 @@ Abandonment Rate: 9.30%
 ```
 
 These are descriptive results for a finite 60-minute run. No steady-state or
-uncertainty claim is made. Confidence intervals and beta analysis remain future
-work (Person 2, `inference.py`).
+uncertainty claim is made. Confidence intervals and beta-based replication
+sizing over independent replications are in `inference.py`.
 
 Every metric function also accepts an optional `start_time` (default `0.0`) for a
 warm-up window. Time averages integrate over `[start_time, T]` and divide by
@@ -324,7 +326,9 @@ and booleans are rejected. To extend a batch, rerun with the same master seed an
 whole-run counts (`arrivals`, `completed`, `abandoned`, `in_service_at_end`,
 `waiting_at_end`) and unrounded metrics over the observation window:
 `avg_queue_delay`, `avg_time_in_system`, `time_avg_queue_length`,
-`time_avg_number_in_system`, `driver_utilization` and `abandonment_rate`. The
+`time_avg_number_in_system`, `driver_utilization`, `abandonment_rate`, and the
+Project 9 waiting times `avg_waiting_time` and `avg_rider_waiting_time` (last in
+the dataclass, with `None`/`0` defaults so older constructors stay valid). The
 customer metrics carry `*_count` fields for their populations; an empty
 population gives `None`, never a fake zero. `export_replications_csv` and
 `export_replications_json` write UTF-8 in input order (CSV flattens stream seeds
@@ -333,43 +337,63 @@ and config into `stream_seed_*` and `config_*` columns; `None` is an empty cell)
 ## Experiments (`experiments.py`)
 
 ```powershell
-python experiments.py --replications 10 --seed 12345
+python experiments.py --replications 10 --seed 12345 --beta 0.1 --figures
 ```
 
-The full factorial design has 2x2x2 = 8 scenarios: fleet size 20/30, dispatch
-policy nearest/random and demand scale 0.8/1.2. Scaling multiplies the arrival
-rate, so `mean_interarrival_minutes = 0.75 / scale` (0.9375 and 0.625). Each
-scenario calls `run_replications` with the same master seed and replication IDs
-(common random numbers), so scenarios are positively correlated and should be
-compared pairwise by replication ID. The base is `get_experiment_config()` with
-`pickup_mode="distance_aware"`: with uniform pickup the driver choice never
-affects timing, so both policies would give identical results. Use
-`--pickup-mode uniform`, `--duration`, `--warmup`, `--start-id` or
-`--output-dir` to change the setting.
+The full factorial design has 2x2x2 = 8 scenarios with the Project 9 factor
+levels: fleet size 20/30, dispatch policy nearest/random and demand scale 0.8/1.2.
+Scaling multiplies the arrival rate, so `mean_interarrival_minutes = 0.75 / scale`
+(0.9375 and 0.625). Each scenario calls `run_replications` with the same master
+seed and replication IDs (common random numbers), so scenarios are positively
+correlated and are compared pairwise by replication ID. The base is
+`get_experiment_config()` (480 minutes, 60-minute warm-up) with
+`pickup_mode="distance_aware"`: with uniform pickup the driver choice never affects
+timing, so both policies would give identical results.
 
-Outputs (the `results/` directory is created if needed):
+Steps:
 
-- `results/experiment_replications.csv`: every replication row with `scenario`,
+1. **Pilot:** `--replications` (R0) replications of every scenario.
+2. **Beta planning:** for `--beta-metric` (default `avg_waiting_time`, the average
+   delay in queue including abandoners) `inference.required_replications_for_beta`
+   in absolute mode gives each scenario's required replications for a confidence
+   interval half-width of at most `--beta` minutes. All scenarios are extended to
+   the largest requirement with new replication IDs, re-checked with the updated
+   intervals and extended again if needed (capped by `--max-replications`, default
+   1000). `--skip-beta` keeps only the pilot.
+3. **Inference:** pilot and adjusted (final) confidence intervals for every metric
+   (`inference.compute_confidence_interval`), and paired main/interaction effects
+   of the three factors on every metric (`factor_analysis.py`).
+
+Other options: `--confidence`, `--pickup-mode`, `--duration`, `--warmup`,
+`--start-id`, `--output-dir`. Outputs (the directory is created if needed):
+
+- `experiment_replications.csv`: every final replication row with `scenario`,
   `fleet_size`, `dispatch_policy` and `demand_scale` columns in front.
-- `results/experiment_summary.csv`: one row per scenario with the mean, sample
-  standard deviation and `n` of each metric. No intervals or beta values.
+- `experiment_summary.csv`: mean, sample standard deviation and `n` of each metric.
+- `experiment_confidence_intervals.csv`: `stage` (pilot/final), scenario, metric,
+  n, mean, std, standard error, df, t critical value, bounds and half-width.
+- `replication_plan.csv`: per scenario, the pilot half-width, the replications the
+  pilot asked for, the final n, the adjusted interval and whether beta is met.
+- `factor_effects.csv`: estimate and paired confidence interval of each main
+  effect and interaction, per metric, with a `significant` flag (CI excludes 0).
+- `figures/*.png` (with `--figures`): scenario intervals, effects and the fleet x
+  demand interaction for the beta metric.
 
-`python experiments.py --replications 10 --seed 12345` (480 min, 60 min warm-up,
-distance-aware pickup) printed, as mean (sample std) over 10 replications:
+With `--replications 10 --seed 12345 --beta 0.1` the pilot half-width of the
+20-driver, x1.2-demand scenarios was about 0.13 minutes; every scenario was
+extended to 17 replications, after which all eight 95% intervals for the delay in
+queue have a half-width below 0.1 minute (largest 0.078).
 
-```text
-scenario                     n     queue delay     time in sys            Lq               L          util %      abandon %
-fleet20_nearest_demand0.8   10     0.12 (0.10)    14.23 (0.66)   0.15 (0.12)    15.28 (0.84)    75.62 (3.66)    2.60 (1.73)
-fleet20_nearest_demand1.2   10     1.18 (0.22)    16.98 (0.52)   1.91 (0.31)    21.32 (0.40)    97.07 (0.79)   23.43 (2.36)
-fleet20_random_demand0.8    10     0.23 (0.08)    16.39 (0.51)   0.30 (0.11)    17.05 (0.54)    83.76 (2.20)    5.71 (2.12)
-fleet20_random_demand1.2    10     1.26 (0.21)    17.42 (0.40)   2.02 (0.30)    21.42 (0.39)    96.98 (0.81)   25.11 (1.99)
-fleet30_nearest_demand0.8   10     0.00 (0.00)    12.66 (0.35)   0.00 (0.00)    13.93 (0.67)    46.43 (2.24)    0.00 (0.00)
-fleet30_nearest_demand1.2   10     0.03 (0.05)    13.41 (0.53)   0.05 (0.09)    21.40 (1.01)    71.15 (3.16)    0.75 (1.19)
-fleet30_random_demand0.8    10     0.00 (0.00)    16.23 (0.38)   0.00 (0.00)    17.86 (0.77)    59.51 (2.57)    0.04 (0.14)
-fleet30_random_demand1.2    10     0.13 (0.07)    16.24 (0.29)   0.24 (0.13)    25.31 (0.68)    83.57 (2.01)    3.11 (1.36)
-```
+## Factor analysis (`factor_analysis.py`)
 
-These are point summaries only; statistical comparison is Person 2's task.
+`factor_effects(results, metric)` codes the levels -1/+1 (fleet 20/30,
+nearest/random, demand 0.8/1.2) and, for every replication ID present in all eight
+scenarios, computes `effect_i = sum_s sign_s * y_{s,i} / 4`: a main effect is
+mean(high) - mean(low) and a two-factor interaction is half the change of one
+factor's effect across the other's levels. Because of common random numbers these
+per-replication contrasts are paired, and `inference.compute_confidence_interval`
+over them gives the effect's Student's t interval. `experiment_plots.py` draws the
+scenario intervals, the effects and the interaction plots.
 
 ## Files and verification
 
@@ -384,8 +408,14 @@ These are point summaries only; statistical comparison is Person 2's task.
 - `replications.py`, `test_replications.py`: seeded independent replications,
   CSV/JSON export and 15 tests.
 - `test_warmup.py`: 9 warm-up configuration, windowed-metric and replication tests.
-- `experiments.py`, `test_experiments.py`: 2x2x2 experiment runner, CSV outputs
-  and 8 tests.
+- `experiments.py`, `test_experiments.py`: 2x2x2 experiment runner, beta
+  planning, interval/effect CSV outputs and 15 tests.
+- `factor_analysis.py`, `test_factor_analysis.py`: paired 2^3 main/interaction
+  effects, 7 tests.
+- `experiment_plots.py`, `test_experiment_plots.py`: interval, effect and
+  interaction figures, 2 headless tests.
+- `test_waiting_metrics.py`: 8 tests for the Project 9 waiting-time metrics
+  (abandoners, censoring, Little's law).
 - `city_visualization.py`: Tkinter `CityViewer`, event normalization, CSV loading,
   and validated replay state; schematic display only.
 - `test_simulation.py`: 70 core simulation tests.
@@ -401,7 +431,7 @@ These are point summaries only; statistical comparison is Person 2's task.
 - `test_distance_aware_pickup.py`: 35 optional pickup/configuration/integration tests.
 - `simulation_plots.py`, `ridesharing_analysis.ipynb`: initial Q(t)/B(t) plots
   and Version 1 notebook; use a Jupyter-capable environment for the notebook.
-  Actual unittest discovery passes **249 tests, 0 failures/errors/skips**.
+  Actual unittest discovery passes **284 tests, 0 failures/errors/skips**.
 - `.github/workflows/python-tests.yml`: CI on PRs and main pushes.
 - [PROJECT_REQUIREMENTS.md](PROJECT_REQUIREMENTS.md): scope and completion checklist.
 - [TEAM_HANDOFF.md](TEAM_HANDOFF.md): integration contract, measurement definitions,
